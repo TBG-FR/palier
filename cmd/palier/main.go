@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -539,7 +540,14 @@ func (a *app) planFor(ctx context.Context, st *inventory.Stack) (*plan.Record, e
 func refined(full []notes.Note, why string) string {
 	var tags []string
 	for _, n := range full {
-		tags = append(tags, cmp.Or(n.Tag, "documentation"))
+		switch {
+		case n.Tag != "":
+			tags = append(tags, n.Tag)
+		case strings.Contains(n.URL, "/advisories/"):
+			tags = append(tags, path.Base(n.URL))
+		default:
+			tags = append(tags, "documentation")
+		}
 	}
 	if len(tags) > 8 {
 		tags = append(tags[:8], fmt.Sprintf("and %d more", len(tags)-8))
