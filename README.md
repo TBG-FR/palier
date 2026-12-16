@@ -93,7 +93,7 @@ name: palier
 
 services:
   palier:
-    image: ghcr.io/kolapsis/palier:0.9.3
+    image: ghcr.io/kolapsis/palier:0.9.4
     restart: unless-stopped
     group_add:
       - ${DOCKER_GID:?}
