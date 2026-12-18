@@ -33,7 +33,10 @@ func TestProblems(t *testing.T) {
 	snap := web.Snapshot{At: time.Now(), Stacks: []*inventory.Stack{
 		up("rolled"), up("failed"), up("fixed"), up("blocked", critical), up("patched", critical),
 		up("registry", func(s *inventory.Service) { s.DetectionError = "429" }),
-		up("private", func(s *inventory.Service) { s.DetectionError, s.RegistryRefused = "ghcr.io refuses", true }),
+		up("private", func(s *inventory.Service) {
+			s.Image, s.DetectionError, s.RegistryRefused = "ghcr.io/a/private", "ghcr.io refuses", true
+		}),
+		up("other", func(s *inventory.Service) { s.Image, s.RegistryRefused = "ghcr.io/a/other", true }),
 		up("hub", func(s *inventory.Service) { s.NotInRegistry = true }),
 		{Name: "watched", Observed: true},
 	}}
@@ -52,7 +55,7 @@ func TestProblems(t *testing.T) {
 		keys = append(keys, k)
 	}
 	slices.Sort(keys)
-	want := []string{"blocked:decision", "blocked:vulnerable", "failed:failed", "hub/hub:detection", "private/private:detection", "registry/registry:detection", "rolled:rolled_back"}
+	want := []string{"blocked:decision", "blocked:vulnerable", "failed:failed", "hub/hub:detection", "other/other:detection", "private/private:detection", "registry/registry:detection", "registry:ghcr.io", "rolled:rolled_back"}
 	if !slices.Equal(keys, want) {
 		t.Fatalf("problems %v, want %v", keys, want)
 	}
@@ -62,8 +65,11 @@ func TestProblems(t *testing.T) {
 	if p := got["hub/hub:detection"]; p.Level != notify.Notice || p.Flaky {
 		t.Errorf("not on Docker Hub must be shown: %+v", p)
 	}
-	if p := got["private/private:detection"]; p.Level != notify.Info || p.Flaky {
-		t.Errorf("registry refusal must be sent at once: %+v", p)
+	if p := got["private/private:detection"]; p.Level != notify.Notice {
+		t.Errorf("a refused service must only be shown: %+v", p)
+	}
+	if p := got["registry:ghcr.io"]; p.Level != notify.Info || p.Flaky || p.Stack != "" || !strings.Contains(p.Detail, "private/private, other/other. ghcr.io refuses") {
+		t.Errorf("one registry refusal must be sent at once for all its services: %+v", p)
 	}
 	if got["failed:failed"].Level != notify.Alert || got["blocked:vulnerable"].Level != notify.Alert || !got["registry/registry:detection"].Flaky || got["registry/registry:detection"].Level != notify.Notice {
 		t.Errorf("levels: %+v", got)

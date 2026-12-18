@@ -236,7 +236,7 @@ For a registry whose certificate comes from your own authority, mount the author
       SSL_CERT_DIR: /etc/palier/ca
 ```
 
-When a registry other than Docker Hub refuses Palier (401, 403 or 404 on the tag list, or on its token server), the service shows "versions unknown" with the answer of the registry, and a problem of level Information is sent on every channel: missing credentials are never silent. Docker Hub gives the same answer for a private image and for a name that only exists on the machine, so such a service shows "not in its registry", with a notice on the home page and in the weekly report, without a message.
+When a registry other than Docker Hub refuses Palier (401, 403 or 404 on the tag list, or on its token server), the service shows "versions unknown" with the answer of the registry, and a single problem of level Information is sent on every channel for that registry, naming every service it refuses: missing or expired credentials are never silent, and never flood the inbox. Docker Hub gives the same answer for a private image and for a name that only exists on the machine, so such a service shows "not in its registry", with a notice on the home page and in the weekly report, without a message.
 
 ## Registry webhooks
 

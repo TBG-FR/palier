@@ -8,12 +8,14 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/kolapsis/palier/internal/notify"
 	"github.com/kolapsis/palier/internal/plan"
+	"github.com/kolapsis/palier/internal/registry"
 	"github.com/kolapsis/palier/internal/run"
 	"github.com/kolapsis/palier/internal/web"
 )
@@ -48,6 +50,7 @@ func (a *app) sync(ctx context.Context, snap web.Snapshot) {
 // problems lists what is wrong now: alerts when Palier can no longer vouch for a stack, information when an update did not go through.
 func problems(snap web.Snapshot, last map[string]run.View, plans map[string]*plan.Plan, auto string) []notify.Problem {
 	var out []notify.Problem
+	refused, refusal := map[string][]string{}, map[string]string{}
 	if snap.Err != "" {
 		out = append(out, notify.Problem{Key: "palier:scan", Level: notify.Alert, Title: "Palier cannot read the Docker engine", Detail: snap.Err,
 			Action: "Check that Docker runs and that Palier can reach its socket. Palier tries again at every scan.", Flaky: true})
@@ -102,7 +105,10 @@ func problems(snap web.Snapshot, last map[string]run.View, plans map[string]*pla
 					Detail: "Docker Hub does not list " + s.Image + ": the image was built on this machine outside Compose, or it is private and the Docker Hub credentials of Palier cannot read it.",
 					Action: "If the image is private, give Palier Docker Hub credentials that can read it. If it is built on this machine, nothing to do: Palier leaves it as it is.", Path: page})
 			} else if s.RegistryRefused {
-				out = append(out, notify.Problem{Key: st.Name + "/" + s.Name + ":detection", Stack: st.Name, Level: notify.Info, Title: st.Name + ": the registry of " + s.Name + " refuses Palier",
+				domain := registry.ParseRef(s.Image + ":" + s.Tag).Domain
+				refused[domain] = append(refused[domain], st.Name+"/"+s.Name)
+				refusal[domain] = cmp.Or(refusal[domain], s.DetectionError)
+				out = append(out, notify.Problem{Key: st.Name + "/" + s.Name + ":detection", Stack: st.Name, Level: notify.Notice, Title: st.Name + ": the registry of " + s.Name + " refuses Palier",
 					Detail: s.DetectionError, Action: "Give Palier access to this registry: credentials in the auths section of config.json in DOCKER_CONFIG, or a credential helper. Until then, Palier cannot update this service.", Path: page})
 			} else if s.DetectionError != "" {
 				out = append(out, notify.Problem{Key: st.Name + "/" + s.Name + ":detection", Stack: st.Name, Level: notify.Notice, Title: st.Name + ": versions of " + s.Name + " unknown",
@@ -121,6 +127,11 @@ func problems(snap web.Snapshot, last map[string]run.View, plans map[string]*pla
 			out = append(out, notify.Problem{Key: st.Name + ":vulnerable", Stack: st.Name, Level: notify.Alert, Title: title,
 				Detail: detail, Action: fmt.Sprintf("Palier cannot close them on its own. Read palier show %s.", st.Name), Path: page})
 		}
+	}
+	for _, domain := range slices.Sorted(maps.Keys(refused)) {
+		out = append(out, notify.Problem{Key: "registry:" + domain, Level: notify.Info, Title: "The registry " + domain + " refuses Palier",
+			Detail: "Palier cannot update " + strings.Join(refused[domain], ", ") + ". " + refusal[domain],
+			Action: "Give Palier access to this registry: credentials in the auths section of config.json in DOCKER_CONFIG, or a credential helper. Until then, Palier cannot update these services.", Path: "/"})
 	}
 	return out
 }
