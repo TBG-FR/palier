@@ -54,11 +54,17 @@ func TestOpenedOnceThenResolved(t *testing.T) {
 	ctx := context.Background()
 	n, f := setup(t, Info)
 	broken := Problem{Key: "gitlab:rolled_back", Stack: "gitlab", Level: Info, Title: "gitlab: update rolled back", Detail: "step 1 failed", Path: "/runs/3"}
-	for range 3 {
+	for i := range 3 {
+		if i == 2 {
+			broken.Detail = "step 2 failed"
+		}
 		if err := n.Sync(ctx, []Problem{broken}); err != nil {
 			t.Fatal(err)
 		}
 		n.Deliver(ctx)
+	}
+	if open, _ := n.Incidents(ctx, true); len(open) != 1 || open[0].Detail != "step 2 failed" {
+		t.Errorf("open incident must show the detail seen last: %+v", open)
 	}
 	n.Sync(ctx, nil)
 	n.Deliver(ctx)

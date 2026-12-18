@@ -133,8 +133,8 @@ func (n *Notifier) Sync(ctx context.Context, problems []Problem) error {
 	for _, p := range problems {
 		seen[p.Key] = true
 		if i := slices.IndexFunc(open, func(i Incident) bool { return i.Key == p.Key }); i >= 0 {
-			if open[i].Level != p.Level {
-				if _, err := n.db.ExecContext(ctx, `UPDATE incidents SET level = ? WHERE key = ? AND resolved = ''`, p.Level, p.Key); err != nil {
+			if open[i].Level != p.Level || open[i].Detail != p.Detail {
+				if _, err := n.db.ExecContext(ctx, `UPDATE incidents SET level = ?, detail = ? WHERE key = ? AND resolved = ''`, p.Level, p.Detail, p.Key); err != nil {
 					return err
 				}
 			}
