@@ -4,6 +4,7 @@
 package ai
 
 import (
+	"log/slog"
 	"strings"
 	"testing"
 
@@ -146,5 +147,20 @@ data: {"type":"message_delta","usage":{"output_tokens":42}}
 	_, err := readChat([]byte(`{"usage":{"prompt_tokens":7,"completion_tokens":0},"choices":[{"finish_reason":"stop","message":{"content":"ok"}}]}`), &u)
 	if err != nil || *u.Input != 7 || *u.Output != 0 {
 		t.Fatalf("chat: %+v %v", u, err)
+	}
+}
+
+func TestUsageLogs(t *testing.T) {
+	zero := 0
+	var out strings.Builder
+	u := usage{Output: &zero}
+	slog.New(slog.NewTextHandler(&out, nil)).Info("test", "usage", u)
+	if !strings.Contains(out.String(), "usage.output_tokens=0") || strings.Contains(out.String(), "input_tokens") {
+		t.Fatal(out.String())
+	}
+	out.Reset()
+	slog.New(slog.NewJSONHandler(&out, nil)).Info("test", "usage", u)
+	if !strings.Contains(out.String(), `"usage":{"output_tokens":0}`) {
+		t.Fatal(out.String())
 	}
 }

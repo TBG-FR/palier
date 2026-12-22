@@ -238,3 +238,43 @@ func TestDecisionConcurrency(t *testing.T) {
 		t.Fatalf("peak=%d err=%v", peak.Load(), err)
 	}
 }
+
+// An opt-in comparison with two real servers. Use a new database for each
+// mode and only synthetic data. Never connect to Docker or apply a plan.
+func TestLocalDecisionPlan(t *testing.T) {
+	chatURL, chatModel := os.Getenv("PALIER_TEST_CHAT_URL"), os.Getenv("PALIER_TEST_CHAT_MODEL")
+	classifier := decision.Endpoint{URL: os.Getenv("PALIER_TEST_OLLAYA_URL"), Model: os.Getenv("PALIER_TEST_OLLAYA_MODEL"), Timeout: 30 * time.Second}
+	if chatURL == "" || chatModel == "" || classifier.URL == "" || classifier.Model == "" {
+		t.Skip("set the two test endpoints and model names")
+	}
+	for _, mode := range []string{"llm", "shadow", "hybrid"} {
+		t.Run(mode, func(t *testing.T) {
+			dir := t.TempDir()
+			db, err := store.Open(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			file := filepath.Join(dir, "compose.yaml")
+			if err := os.WriteFile(file, []byte("services:\n  app:\n    image: acme/app:1.0.0\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			svc := &inventory.Service{Name: "app", Image: "docker.io/acme/app", Role: inventory.RoleApplication, State: "running", Version: "1.0.0", Tag: "1.0.0"}
+			for i, body := range []string{"Updated French translations.", securityLine, "Fixed the search results page on mobile."} {
+				tag := fmt.Sprintf("1.0.%d", i+1)
+				svc.Available = append(svc.Available, inventory.Release{Tag: tag})
+				svc.Notes = append(svc.Notes, notes.Note{Tag: tag, URL: "https://example.org/" + tag, Body: body})
+			}
+			a := app{db: db, cfg: config.Config{AI: true, AIProvider: "openai", AIURL: chatURL, AIModel: chatModel, AITimeout: 3 * time.Minute, AIConcurrency: 1, Planner: mode, Decision: classifier, DecisionConcurrency: 1, Auto: "off"}}
+			st := &inventory.Stack{Name: "demo", Services: []*inventory.Service{svc}, ConfigFiles: []string{file}}
+			rec, err := a.planFor(t.Context(), st)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Logf("%s source=%s steps=%d incomplete=%v", mode, rec.Source, len(rec.Plan.Steps), rec.Plan.Incomplete)
+			if rec.Source != "ai" {
+				t.Error("LLM failed to return a plan")
+			}
+		})
+	}
+}

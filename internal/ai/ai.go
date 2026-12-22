@@ -362,6 +362,21 @@ type usage struct {
 	Written *int `json:"cache_creation_input_tokens,omitempty"`
 }
 
+// LogValue also emits numbers with slog's text handler (used in tests).
+func (u usage) LogValue() slog.Value {
+	var fields []slog.Attr
+	add := func(name string, count *int) {
+		if count != nil {
+			fields = append(fields, slog.Int(name, *count))
+		}
+	}
+	add("input_tokens", u.Input)
+	add("output_tokens", u.Output)
+	add("cache_read_input_tokens", u.Cached)
+	add("cache_creation_input_tokens", u.Written)
+	return slog.GroupValue(fields...)
+}
+
 // call sends one request to the model and returns the text of a complete answer in the given JSON schema.
 func (e Endpoint) call(ctx context.Context, stage, system string, content []any, schema map[string]any, effort string) (string, error) {
 	began := time.Now()
