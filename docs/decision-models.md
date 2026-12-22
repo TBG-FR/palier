@@ -122,7 +122,29 @@ PALIER_TEST_OLLAYA_URL=http://127.0.0.1:11435/v1 \
 PALIER_TEST_OLLAYA_MODEL=decima:small \
 PALIER_TEST_CHAT_URL=http://127.0.0.1:11434/v1 \
 PALIER_TEST_CHAT_MODEL=qwen3:8b \
-go test -count=1 -v -run '^TestLocalDecisionPlan$' ./cmd/palier
+go test -timeout 45m -count=1 -v -run '^TestLocalDecisionPlan$' ./cmd/palier
 ```
 
 Check the number of steps and the incomplete reasons for each run. A successful response from an LLM can still produce a refused plan.
+
+## CPU example with real servers
+
+One run of the three-note test used Qwen2.5 1.5B Instruct Q4_K_M through llama.cpp build 13588 (five threads, 8,192 context, prompt caching off) and Ollaya 0.18.0 with `decima:small` (four threads). The servers were warm and each mode started with an empty database. The table covers **note reading only**.
+
+| Mode | Wall time | LLM reads | LLM input / output tokens | Decision input / output tokens |
+|---|---:|---:|---:|---:|
+| `llm` | 27.35 s | 3 | 1,866 / 452 | 0 / 0 |
+| `shadow` | 25.03 s | 3 | 1,866 / 452 | 941 / 0 |
+| `hybrid` | 8.53 s | 1 | 621 / 139 | 626 / 0 |
+
+Hybrid reused the translation update and the CVE fix. The mobile UI fix went to the LLM in full. Shadow still made every LLM call. Treat differences in its timing as run-to-run variation. Each model counts tokens with its own tokenizer.
+
+**No mode produced an applicable plan with this small LLM.** In both `llm` and `shadow`, Qwen reached the server's 3,600-token output limit during proposal. In `hybrid` the first proposal took 23.49 s and omitted `recreate` after `set_image`. Validation triggered a second request with all three notes. It hit the same output limit after 168.93 s. The plan remained incomplete.
+
+| Mode | Total time including proposal and retries | All LLM input / output tokens |
+|---|---:|---:|
+| `llm` | 199.50 s | 4,079 / 4,052 |
+| `shadow` | 195.09 s | 4,079 / 4,052 |
+| `hybrid` | 200.96 s | 4,902 / 4,018 |
+
+Here the retry consumed the time saved on note reading and increased total LLM input. The optional comparison fails a mode if its LLM cannot produce a plan eligible under the `all` policy. It never applies anything. Use a stronger planner if the proposal stage consistently fails.

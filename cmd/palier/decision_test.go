@@ -272,8 +272,8 @@ func TestLocalDecisionPlan(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Logf("%s source=%s steps=%d incomplete=%v", mode, rec.Source, len(rec.Plan.Steps), rec.Plan.Incomplete)
-			if rec.Source != "ai" {
-				t.Error("LLM failed to return a plan")
+			if ok, why := plan.Automatic(rec.Plan, "all"); !ok || rec.Source != "ai" {
+				t.Errorf("no usable AI plan for the synthetic stack: %s", why)
 			}
 		})
 	}
