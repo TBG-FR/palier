@@ -14,6 +14,14 @@ All configuration goes through environment variables. The `/settings` page of th
 | `PALIER_AI_KEY` | empty | API key. With Anthropic, no key means plans computed from versions alone. With `openai`, a server of your own can do without. |
 | `PALIER_AI_MODEL` | `claude-sonnet-5-5` | Model used for plans. Required with `openai`. |
 | `PALIER_AI_TIMEOUT` | `30m` | Longest wait for one answer of the model (Go duration). Raise it for a model on CPU: without an answer in time, Palier keeps a plan computed from versions alone, marked incomplete. |
+| `PALIER_AI_CONCURRENCY` | `4` | Concurrent LLM note reads per stack, from 1 to 64. Try 1 on CPU. |
+| `PALIER_PLANNER` | `llm` | Existing behavior, or opt into [decision models](decision-models.md) with `shadow` or `hybrid`. Both require an LLM. |
+| `PALIER_DECISION_PROVIDER` | `systemone` | System One API used by Jev and Ollaya. Decision settings are read only in shadow and hybrid modes. |
+| `PALIER_DECISION_URL` | empty | Required base URL including `/v1`. HTTPS or local HTTP, without credentials, query or fragment. |
+| `PALIER_DECISION_MODEL` | empty | Required decision model, such as `decima:small` on Ollaya. |
+| `PALIER_DECISION_KEY` | empty | Optional bearer token for the decision server only. |
+| `PALIER_DECISION_TIMEOUT` | `30s` | Positive Go duration per decision request. |
+| `PALIER_DECISION_CONCURRENCY` | `1` | Concurrent note classifications per stack, from 1 to 64. |
 | `PALIER_SCAN_INTERVAL` | `1h` | Interval between two scans (Go duration: `30m`, `2h`…). |
 | `PALIER_MATURATION` | `72h` | Minimum age of a version before it is proposed. A version that fixes a vulnerability in the running version does not wait. The [`palier.maturation`](#paliermaturation) label overrides it for one service. |
 | `PALIER_STABLE_SECONDS` | `60` | Time a service must stay stable at each verification. |

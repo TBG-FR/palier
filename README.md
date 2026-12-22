@@ -134,6 +134,8 @@ Three things to get right:
 |---|---|---|
 | `PALIER_AI_KEY`, `PALIER_AI_MODEL` | empty, `claude-sonnet-5-5` | AI that reads the notes and builds the plan |
 | `PALIER_AI_PROVIDER`, `PALIER_AI_URL` | `anthropic`, empty | `openai` for an OpenAI-compatible API, including a model you host (Ollama, vLLM) |
+| `PALIER_AI_CONCURRENCY` | `4` | Concurrent LLM note reads per stack. Try `1` on a CPU server. |
+| `PALIER_PLANNER` | `llm` | [Try Jev or local Ollaya](docs/decision-models.md) in `shadow` or `hybrid` mode. The existing LLM builds the plan. |
 | `PALIER_AUTO` | `all` | `all`, `minor`, `patch` or `off`; the `palier.auto` label overrides it for one service |
 | `PALIER_SCAN_INTERVAL` | `1h` | Scan frequency |
 | `PALIER_MATURATION` | `72h` | Minimum age of a proposed version; the `palier.maturation` label overrides it for one service |

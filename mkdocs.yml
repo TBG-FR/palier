@@ -74,6 +74,7 @@ nav:
       - Configuration: configuration.md
       - How it works: how-it-works.md
       - Try a local model: local-model.md
+      - Try a decision model: decision-models.md
       - Limitations: limitations.md
   - Seen on real applications:
       - GitLab CE 16.1 to 19.5: upgrades/gitlab-16-to-19.md
