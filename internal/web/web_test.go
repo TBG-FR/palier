@@ -585,3 +585,14 @@ func TestAnalyzingShownOnPages(t *testing.T) {
 		t.Error("the page of the stack does not say the AI is analyzing it, or does not refresh every 3 s")
 	}
 }
+
+func TestDecisionSettings(t *testing.T) {
+	deps := overviewDeps()
+	deps.Config.Planner = "shadow"
+	deps.Config.Decision.Model = "decima:small"
+	deps.Config.Decision.Key = "secret-classifier-key"
+	page := get(New(deps), "/settings").Body.String()
+	if strings.Contains(page, deps.Config.Decision.Key) || !strings.Contains(page, "PALIER_DECISION_KEY") || !strings.Contains(page, "decima:small") || !strings.Contains(page, "shadow") {
+		t.Error("settings must show the mode and model and hide credentials")
+	}
+}

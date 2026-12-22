@@ -31,6 +31,7 @@ import (
 	"github.com/kolapsis/palier/internal/ai"
 	"github.com/kolapsis/palier/internal/compose"
 	"github.com/kolapsis/palier/internal/config"
+	"github.com/kolapsis/palier/internal/decision"
 	"github.com/kolapsis/palier/internal/docker"
 	"github.com/kolapsis/palier/internal/inventory"
 	"github.com/kolapsis/palier/internal/notes"
@@ -370,6 +371,13 @@ var build = func() string {
 	return hex.EncodeToString(sum[:8])
 }()
 
+func readerID(cfg config.Config) string {
+	if cfg.Planner == "shadow" || cfg.Planner == "hybrid" {
+		return cfg.Decision.Identity(cfg.Planner)
+	}
+	return ""
+}
+
 func inputHash(st *inventory.Stack, cfg config.Config) string {
 	type svc struct {
 		Name, Version, Role string
@@ -388,6 +396,10 @@ func inputHash(st *inventory.Stack, cfg config.Config) string {
 		Files    map[string]string
 		Services []svc
 	}{Provider: cfg.AIProvider, URL: cfg.AIURL, Model: cfg.AIModel, Prompt: ai.Fingerprint, Build: build, AI: cfg.AI, Files: map[string]string{}}
+	reader := readerID(cfg)
+	if reader != "" {
+		in.Prompt += "\x00" + reader
+	}
 	for _, f := range st.ConfigFiles {
 		data, _ := os.ReadFile(f)
 		in.Files[f] = string(data)
@@ -395,7 +407,11 @@ func inputHash(st *inventory.Stack, cfg config.Config) string {
 	for _, s := range st.Services {
 		v := svc{Name: s.Name, Version: s.Version, Role: s.Role, DependsOn: s.DependsOn, Available: s.Available, Via: s.Via}
 		for _, n := range s.Notes {
-			v.Notes = append(v.Notes, n.Tag+"\x00"+n.Body)
+			key := n.Tag + "\x00" + n.Body
+			if reader != "" {
+				key += "\x00" + n.URL
+			}
+			v.Notes = append(v.Notes, key)
 		}
 		in.Services = append(in.Services, v)
 	}
@@ -474,10 +490,10 @@ func (a *app) planFor(ctx context.Context, st *inventory.Stack) (*plan.Record, e
 		rec.Plan = plan.Fallback(st, "No release notes found: plan computed from versions only.")
 		check(rec.Plan)
 	default:
-		slog.Info("computing plan with AI", "stack", st.Name, "provider", a.cfg.AIProvider, "model", a.cfg.AIModel)
+		slog.Info("computing plan with AI", "stack", st.Name, "planner", a.cfg.Planner, "provider", a.cfg.AIProvider, "model", a.cfg.AIModel)
 		a.analyzing.Store(st.Name, true)
 		defer a.analyzing.Delete(st.Name)
-		model := ai.Endpoint{Stack: st.Name, Provider: a.cfg.AIProvider, URL: a.cfg.AIURL, Key: a.cfg.AIKey, Model: a.cfg.AIModel, Timeout: a.cfg.AITimeout}
+		model := ai.Endpoint{Stack: st.Name, Reader: readerID(a.cfg), Provider: a.cfg.AIProvider, URL: a.cfg.AIURL, Key: a.cfg.AIKey, Model: a.cfg.AIModel, Timeout: a.cfg.AITimeout}
 		readStart := time.Now()
 		digests, err := a.digests(ctx, model, st)
 		slog.Info("notes analyzed", "stack", st.Name, "digests", len(digests), "duration", time.Since(readStart).String())
@@ -596,7 +612,8 @@ func (a *app) rolledBackTwice(ctx context.Context, rec *plan.Record) (int, strin
 	return step, fmt.Sprintf("the run of this plan was rolled back twice at step %d%s", step+1, seen), true
 }
 
-// digests returns the digest of every note of st, read by the model only for the notes it has not read yet.
+// digests deduplicates notes and caches complete digests only. Shadow
+// observations are separate from the data passed to Propose and Suspects.
 func (a *app) digests(ctx context.Context, model ai.Endpoint, st *inventory.Stack) (map[string]ai.Digest, error) {
 	out := map[string]ai.Digest{}
 	var todo []notes.Note
@@ -604,9 +621,10 @@ func (a *app) digests(ctx context.Context, model ai.Endpoint, st *inventory.Stac
 	for _, n := range unique {
 		var body string
 		var d ai.Digest
-		if a.db.QueryRowContext(ctx, `SELECT body FROM digests WHERE key = ?`, ai.DigestKey(model, n)).Scan(&body) == nil && json.Unmarshal([]byte(body), &d) == nil {
+		key := ai.DigestKey(model, n)
+		if a.db.QueryRowContext(ctx, `SELECT body FROM digests WHERE key = ?`, key).Scan(&body) == nil && json.Unmarshal([]byte(body), &d) == nil {
 			d.Facts = slices.DeleteFunc(d.Facts, func(f plan.Fact) bool { return !plan.Fits(f.Quote) })
-			out[ai.DigestKey(model, n)] = d
+			out[key] = d
 		} else {
 			todo = append(todo, n)
 		}
@@ -616,12 +634,35 @@ func (a *app) digests(ctx context.Context, model ai.Endpoint, st *inventory.Stac
 	var wg sync.WaitGroup
 	var failed error
 	slots := make(chan struct{}, max(1, a.cfg.AIConcurrency))
-	for _, n := range todo {
+	decisionSlots := make(chan struct{}, max(1, a.cfg.DecisionConcurrency))
+	shadow := a.cfg.Planner == "shadow"
+	observed := make([]decision.Result, len(todo))
+	classify := func(n notes.Note) decision.Result {
+		decisionSlots <- struct{}{}
+		defer func() { <-decisionSlots }()
+		return a.classify(ctx, st.Name, n)
+	}
+	for i, n := range todo {
+		if shadow {
+			wg.Go(func() { observed[i] = classify(n) })
+		}
 		wg.Go(func() {
-			slots <- struct{}{}
-			defer func() { <-slots }()
 			began := time.Now()
-			d, err := ai.Read(ctx, model, n)
+			var d ai.Digest
+			var err error
+			reuse := false
+			if a.cfg.Planner == "hybrid" {
+				r := classify(n)
+				observed[i] = r
+				d, reuse = r.Digest, r.Reason == ""
+			}
+			if !reuse {
+				warnings := d.Passages
+				slots <- struct{}{}
+				d, err = ai.Read(ctx, model, n)
+				<-slots
+				d.Passages = append(d.Passages, warnings...)
+			}
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
@@ -630,15 +671,50 @@ func (a *app) digests(ctx context.Context, model ai.Endpoint, st *inventory.Stac
 				return
 			}
 			slog.Info("release note read", "stack", st.Name, "note", n.URL, "facts", len(d.Facts), "duration", time.Since(began).Round(time.Second).String())
-			out[ai.DigestKey(model, n)] = d
+			key := ai.DigestKey(model, n)
+			out[key] = d
 			body, _ := json.Marshal(d)
-			if _, err := a.db.ExecContext(ctx, `INSERT OR REPLACE INTO digests (key, body, created) VALUES (?, ?, ?)`, ai.DigestKey(model, n), string(body), time.Now().UTC().Format(time.RFC3339)); err != nil {
+			if _, err := a.db.ExecContext(ctx, `INSERT OR REPLACE INTO digests (key, body, created) VALUES (?, ?, ?)`, key, string(body), time.Now().UTC().Format(time.RFC3339)); err != nil {
 				failed = cmp.Or(failed, err)
 			}
 		})
 	}
 	wg.Wait()
+	if model.Reader != "" {
+		a.compareNotes(st.Name, model, todo, observed, out)
+	}
 	return out, failed
+}
+
+func (a *app) classify(ctx context.Context, stack string, n notes.Note) decision.Result {
+	began := time.Now()
+	r, err := a.cfg.Decision.Read(ctx, n, a.cfg.Planner == "shadow")
+	if err != nil {
+		slog.Warn("decision request failed", "stack", stack, "note", n.URL, "error", err)
+	}
+	slog.Info("decision note", "stack", stack, "note", n.URL, "mode", a.cfg.Planner, "model", a.cfg.Decision.Model, "calls", r.Calls,
+		"input_tokens", r.InputTokens, "output_tokens", r.OutputTokens, "facts", len(r.Digest.Facts), "suspicious", len(r.Digest.Passages),
+		"reason", r.Reason, "duration", time.Since(began).String())
+	return r
+}
+
+func (a *app) compareNotes(stack string, model ai.Endpoint, todo []notes.Note, observed []decision.Result, digests map[string]ai.Digest) {
+	reusable, missed, reference := 0, 0, 0
+	for i, r := range observed {
+		if r.Reason == "" {
+			reusable++
+		}
+		if a.cfg.Planner == "shadow" {
+			ref := digests[ai.DigestKey(model, todo[i])]
+			reference += len(ref.Facts)
+			if count := r.Missed(ref); count > 0 {
+				missed += count
+				slog.Info("shadow disagreement", "stack", stack, "note", todo[i].URL, "missed", count, "reusable", r.Reason == "")
+			}
+		}
+	}
+	slog.Info("decision summary", "stack", stack, "mode", a.cfg.Planner, "new", len(todo), "reusable", reusable, "escalations", len(todo)-reusable,
+		"shadow_reference_facts", reference, "shadow_missed", missed)
 }
 
 // aiFailure says why the AI gave no plan and what to do about it.

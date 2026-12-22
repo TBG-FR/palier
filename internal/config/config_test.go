@@ -141,3 +141,31 @@ func TestAIConcurrency(t *testing.T) {
 		}
 	}
 }
+
+func TestDecisionModes(t *testing.T) {
+	c, err := Load(env(map[string]string{"PALIER_DECISION_URL": "invalid"}))
+	if err != nil || c.Planner != "llm" || c.Decision.URL != "" {
+		t.Fatal("default enabled classifier")
+	}
+	for _, mode := range []string{"shadow", "hybrid"} {
+		vars := map[string]string{"PALIER_PLANNER": mode, "PALIER_AI_KEY": "llm-key", "PALIER_DECISION_URL": "http://ollaya:11435/v1/", "PALIER_DECISION_MODEL": "decima:small"}
+		c, err = Load(env(vars))
+		if err != nil || c.Decision.Model != "decima:small" || c.Decision.Key != "" || c.Decision.URL != "http://ollaya:11435/v1" || c.Decision.Timeout != 30*time.Second || c.DecisionConcurrency != 1 {
+			t.Fatalf("mode %s: %+v %v", mode, c, err)
+		}
+		for name, invalid := range map[string][]string{
+			"PALIER_PLANNER": {"decision", "bad"}, "PALIER_AI_KEY": {""}, "PALIER_DECISION_PROVIDER": {"openai"},
+			"PALIER_DECISION_URL":   {"", "https://key@host/v1", "http://example.org/v1", "https://api.example.org/?secret", "https://example.org/#token"},
+			"PALIER_DECISION_MODEL": {""}, "PALIER_DECISION_TIMEOUT": {"0"}, "PALIER_DECISION_CONCURRENCY": {"0", "abc"},
+		} {
+			for _, value := range invalid {
+				old := vars[name]
+				vars[name] = value
+				if _, err := Load(env(vars)); err == nil {
+					t.Errorf("%s accepted %s=%q", mode, name, value)
+				}
+				vars[name] = old
+			}
+		}
+	}
+}

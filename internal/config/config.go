@@ -15,11 +15,16 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kolapsis/palier/internal/decision"
 	"github.com/kolapsis/palier/internal/notify"
 )
 
 // Config is the whole configuration of a Palier process.
 type Config struct {
+	Planner             string
+	Decision            decision.Endpoint
+	DecisionConcurrency int
+
 	DockerHost     string
 	DataDir        string
 	Listen         string
@@ -157,6 +162,34 @@ func Load(getenv func(string) string) (Config, error) {
 		}
 	default:
 		errs = append(errs, fmt.Errorf("PALIER_AI_PROVIDER: %q, expected anthropic or openai", c.AIProvider))
+	}
+	c.Planner = get("PALIER_PLANNER", "llm")
+	switch c.Planner {
+	case "llm":
+	case "shadow", "hybrid":
+		if !c.AI {
+			errs = append(errs, errors.New("PALIER_PLANNER: shadow and hybrid require a configured LLM"))
+		}
+		if get("PALIER_DECISION_PROVIDER", "systemone") != "systemone" {
+			errs = append(errs, errors.New("PALIER_DECISION_PROVIDER: expected systemone"))
+		}
+		c.Decision = decision.Endpoint{
+			URL:     strings.TrimRight(get("PALIER_DECISION_URL", ""), "/"),
+			Model:   get("PALIER_DECISION_MODEL", ""),
+			Key:     get("PALIER_DECISION_KEY", ""),
+			Timeout: duration("PALIER_DECISION_TIMEOUT", "30s"),
+		}
+		c.DecisionConcurrency = concurrency("PALIER_DECISION_CONCURRENCY", "1")
+		if c.Decision.Model == "" {
+			errs = append(errs, errors.New("PALIER_DECISION_MODEL: required in shadow and hybrid modes"))
+		}
+		u, err := url.Parse(c.Decision.URL)
+		if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" ||
+			u.Scheme != "https" && !(u.Scheme == "http" && notify.Local(u.Hostname())) {
+			errs = append(errs, errors.New("PALIER_DECISION_URL: expected an HTTPS base URL without credentials, query or fragment (HTTP allowed on local networks)"))
+		}
+	default:
+		errs = append(errs, errors.New("PALIER_PLANNER: expected llm, shadow or hybrid"))
 	}
 	if _, err := strconv.Atoi(c.Listen); err == nil {
 		c.Listen = ":" + c.Listen

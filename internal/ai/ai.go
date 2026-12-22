@@ -145,7 +145,11 @@ type Digest struct {
 
 // DigestKey identifies the digest of n read by the model of e, so that each note is read once.
 func DigestKey(e Endpoint, n notes.Note) string {
-	sum := sha256.Sum256([]byte(e.Provider + "\x00" + e.URL + "\x00" + e.Model + "\x00" + digestFingerprint + "\x00" + noteKey(n)))
+	fingerprint := digestFingerprint
+	if e.Reader != "" {
+		fingerprint += "\x00" + e.Reader
+	}
+	sum := sha256.Sum256([]byte(e.Provider + "\x00" + e.URL + "\x00" + e.Model + "\x00" + fingerprint + "\x00" + noteKey(n)))
 	return hex.EncodeToString(sum[:])
 }
 
@@ -345,6 +349,7 @@ func Propose(ctx context.Context, e Endpoint, st *inventory.Stack, digests map[s
 // Endpoint is the API and model that answer: Provider is "anthropic" or "openai", for any OpenAI-compatible API.
 type Endpoint struct {
 	Provider, URL, Key, Model string
+	Reader                    string // optional reader identity, for the digest cache only
 	Stack                     string // request log only
 	Timeout                   time.Duration
 }

@@ -35,6 +35,16 @@
 <div class="row tbl cols-setting"><div><strong>API key</strong><span class="env sub">PALIER_AI_KEY</span></div><div>{{template "sec" .AIKey}}</div></div>
 <div class="row tbl cols-setting"><div><strong>API URL</strong><span class="env sub">PALIER_AI_URL</span></div><div>{{template "val" .AIURL}}</div></div>
 <div class="row tbl cols-setting"><div><strong>Timeout</strong><span class="env sub">PALIER_AI_TIMEOUT</span></div><div><span class="mono">{{span .AITimeout}}</span><span class="sub">Longest wait for one answer of the model.</span></div></div>
+<div class="row tbl cols-setting"><div><strong>Concurrent note reads</strong><span class="env sub">PALIER_AI_CONCURRENCY</span></div><div>{{template "val" .AIConcurrency}}</div></div>
+<div class="row tbl cols-setting"><div><strong>Planner</strong><span class="env sub">PALIER_PLANNER</span></div><div>{{template "val" .Planner}}{{if eq .Planner "shadow"}}<span class="sub">Compare decisions in the logs. Only the LLM reads for the plan.</span>{{else if eq .Planner "hybrid"}}<span class="sub">Reuse verified notes. The LLM reads the rest and builds the plan.</span>{{end}}</div></div>
+{{if .Decision.Model}}
+<div class="row tbl cols-setting"><div><strong>Decision provider</strong><span class="env sub">PALIER_DECISION_PROVIDER</span></div><div class="mono">systemone</div></div>
+<div class="row tbl cols-setting"><div><strong>Decision model</strong><span class="env sub">PALIER_DECISION_MODEL</span></div><div>{{template "val" .Decision.Model}}</div></div>
+<div class="row tbl cols-setting"><div><strong>Decision API URL</strong><span class="env sub">PALIER_DECISION_URL</span></div><div>{{template "val" .Decision.URL}}</div></div>
+<div class="row tbl cols-setting"><div><strong>Decision API key</strong><span class="env sub">PALIER_DECISION_KEY</span></div><div>{{template "sec" .Decision.Key}}</div></div>
+<div class="row tbl cols-setting"><div><strong>Decision timeout</strong><span class="env sub">PALIER_DECISION_TIMEOUT</span></div><div class="mono">{{span .Decision.Timeout}}</div></div>
+<div class="row tbl cols-setting"><div><strong>Concurrent classifications</strong><span class="env sub">PALIER_DECISION_CONCURRENCY</span></div><div>{{template "val" .DecisionConcurrency}}</div></div>
+{{end}}
 </article>
 <article class="panel"><h2>Registries and release notes</h2>
 <div class="row tbl cols-setting"><div><strong>Registry credentials</strong><span class="env sub">DOCKER_CONFIG</span></div><div>{{template "val" .DockerConfig}}<span class="sub">Credentials of private registries.</span></div></div>
