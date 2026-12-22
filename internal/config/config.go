@@ -28,6 +28,7 @@ type Config struct {
 	AIKey          string
 	AIModel        string
 	AITimeout      time.Duration
+	AIConcurrency  int
 	AI             bool
 	ScanInterval   time.Duration
 	Maturation     time.Duration
@@ -102,6 +103,14 @@ func Load(getenv func(string) string) (Config, error) {
 		}
 		return d
 	}
+	concurrency := func(name, def string) int {
+		v, err := strconv.Atoi(get(name, def))
+		if err != nil || v < 1 || v > 64 {
+			errs = append(errs, fmt.Errorf("%s: expected a number between 1 and 64", name))
+		}
+		return v
+	}
+	c.AIConcurrency = concurrency("PALIER_AI_CONCURRENCY", "4")
 	c.ScanInterval = duration("PALIER_SCAN_INTERVAL", "1h")
 	c.Maturation = duration("PALIER_MATURATION", "72h")
 	c.AITimeout = duration("PALIER_AI_TIMEOUT", "30m")

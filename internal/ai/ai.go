@@ -155,7 +155,7 @@ func Read(ctx context.Context, e Endpoint, n notes.Note) (Digest, error) {
 	if n.Tag == "" {
 		kind = "documentation of the application, valid for every version"
 	}
-	text, err := e.call(ctx, digestSystem, []any{map[string]any{"type": "text", "text": fmt.Sprintf("Source: %s, %s.\n\n%s", n.URL, kind, n.Body)}}, digestSchema(), "low")
+	text, err := e.call(ctx, "read", digestSystem, []any{map[string]any{"type": "text", "text": fmt.Sprintf("Source: %s, %s.\n\n%s", n.URL, kind, n.Body)}}, digestSchema(), "low")
 	if err != nil {
 		return Digest{}, err
 	}
@@ -324,7 +324,11 @@ func Propose(ctx context.Context, e Endpoint, st *inventory.Stack, digests map[s
 	}
 	js, _ := json.MarshalIndent(services, "", "  ")
 	fmt.Fprintf(&prompt, "<services>\n%s\n</services>\nPlan the update of the stack %q.", js, st.Name)
-	text, err := e.call(ctx, system, []any{
+	stage := "propose"
+	if len(full) > 0 {
+		stage = "refine"
+	}
+	text, err := e.call(ctx, stage, system, []any{
 		map[string]any{"type": "text", "text": block, "cache_control": map[string]any{"type": "ephemeral"}},
 		map[string]any{"type": "text", "text": prompt.String()},
 	}, schema(), "high")
@@ -341,18 +345,28 @@ func Propose(ctx context.Context, e Endpoint, st *inventory.Stack, digests map[s
 // Endpoint is the API and model that answer: Provider is "anthropic" or "openai", for any OpenAI-compatible API.
 type Endpoint struct {
 	Provider, URL, Key, Model string
+	Stack                     string // request log only
 	Timeout                   time.Duration
 }
 
+// Token counts are optional on compatible servers. Anthropic reports cached inputs separately.
+type usage struct {
+	Input   *int `json:"input_tokens,omitempty"`
+	Output  *int `json:"output_tokens,omitempty"`
+	Cached  *int `json:"cache_read_input_tokens,omitempty"`
+	Written *int `json:"cache_creation_input_tokens,omitempty"`
+}
+
 // call sends one request to the model and returns the text of a complete answer in the given JSON schema.
-func (e Endpoint) call(ctx context.Context, system string, content []any, schema map[string]any, effort string) (string, error) {
+func (e Endpoint) call(ctx context.Context, stage, system string, content []any, schema map[string]any, effort string) (string, error) {
 	began := time.Now()
 	input := len(system)
 	for _, c := range content {
 		input += len(c.(map[string]any)["text"].(string))
 	}
-	text, err := e.send(ctx, system, content, schema, effort)
-	attrs := []any{"provider", e.Provider, "model", e.Model, "input_chars", input, "output_chars", len(text), "duration", time.Since(began).Round(time.Millisecond).String()}
+	var tokens usage
+	text, err := e.send(ctx, system, content, schema, effort, &tokens)
+	attrs := []any{"stack", e.Stack, "stage", stage, "usage", tokens, "provider", e.Provider, "model", e.Model, "input_chars", input, "output_chars", len(text), "duration", time.Since(began).Round(time.Millisecond).String()}
 	if err != nil {
 		slog.Warn("AI request failed", append(attrs, "error", err)...)
 	} else {
@@ -361,9 +375,9 @@ func (e Endpoint) call(ctx context.Context, system string, content []any, schema
 	return text, err
 }
 
-func (e Endpoint) send(ctx context.Context, system string, content []any, schema map[string]any, effort string) (string, error) {
+func (e Endpoint) send(ctx context.Context, system string, content []any, schema map[string]any, effort string, tokens *usage) (string, error) {
 	if e.Provider == "openai" {
-		return e.chat(ctx, system, content, schema)
+		return e.chat(ctx, system, content, schema, tokens)
 	}
 	body := map[string]any{
 		"model":         e.Model,
@@ -393,7 +407,7 @@ func (e Endpoint) send(ctx context.Context, system string, content []any, schema
 		answer, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		return "", fmt.Errorf("Anthropic API: %s: %s", resp.Status, bytes.TrimSpace(answer))
 	}
-	text, stop, err := readStream(resp.Body)
+	text, stop, err := readStream(resp.Body, tokens)
 	if err != nil {
 		return "", err
 	}
@@ -404,7 +418,7 @@ func (e Endpoint) send(ctx context.Context, system string, content []any, schema
 }
 
 // readStream gathers the text of a streamed Messages API answer and its stop reason.
-func readStream(r io.Reader) (string, string, error) {
+func readStream(r io.Reader, tokens *usage) (string, string, error) {
 	var text strings.Builder
 	stop := ""
 	sc := bufio.NewScanner(r)
@@ -421,17 +435,24 @@ func readStream(r io.Reader) (string, string, error) {
 				Text       string
 				StopReason string `json:"stop_reason"`
 			}
-			Error struct{ Type, Message string }
+			Message struct{ Usage usage }
+			Usage   usage
+			Error   struct{ Type, Message string }
 		}
 		if err := json.Unmarshal([]byte(data), &ev); err != nil {
 			continue
 		}
 		switch ev.Type {
+		case "message_start":
+			*tokens = ev.Message.Usage
 		case "content_block_delta":
 			if ev.Delta.Type == "text_delta" {
 				text.WriteString(ev.Delta.Text)
 			}
 		case "message_delta":
+			if ev.Usage.Output != nil {
+				tokens.Output = ev.Usage.Output
+			}
 			if ev.Delta.StopReason != "" {
 				stop = ev.Delta.StopReason
 			}
@@ -442,7 +463,7 @@ func readStream(r io.Reader) (string, string, error) {
 	return text.String(), stop, sc.Err()
 }
 
-func (e Endpoint) chat(ctx context.Context, system string, content []any, schema map[string]any) (string, error) {
+func (e Endpoint) chat(ctx context.Context, system string, content []any, schema map[string]any, tokens *usage) (string, error) {
 	var user strings.Builder
 	for _, c := range content {
 		user.WriteString(c.(map[string]any)["text"].(string))
@@ -478,12 +499,16 @@ func (e Endpoint) chat(ctx context.Context, system string, content []any, schema
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("AI API %s: %s: %.4096s", e.URL, resp.Status, bytes.TrimSpace(answer))
 	}
-	return readChat(answer)
+	return readChat(answer, tokens)
 }
 
 // readChat returns the text of a complete Chat Completions answer.
-func readChat(answer []byte) (string, error) {
+func readChat(answer []byte, tokens *usage) (string, error) {
 	var out struct {
+		Usage struct {
+			Prompt     *int `json:"prompt_tokens"`
+			Completion *int `json:"completion_tokens"`
+		}
 		Choices []struct {
 			FinishReason string `json:"finish_reason"`
 			Message      struct {
@@ -495,6 +520,7 @@ func readChat(answer []byte) (string, error) {
 	if err := json.Unmarshal(answer, &out); err != nil {
 		return "", fmt.Errorf("unreadable AI answer: %w", err)
 	}
+	tokens.Input, tokens.Output = out.Usage.Prompt, out.Usage.Completion
 	if len(out.Choices) == 0 {
 		return "", errors.New("AI answer without choices")
 	}

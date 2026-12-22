@@ -132,3 +132,12 @@ func TestBackup(t *testing.T) {
 		t.Fatalf("keep 0: %v", err)
 	}
 }
+
+func TestAIConcurrency(t *testing.T) {
+	for value, want := range map[string]int{"": 4, "1": 1, "0": -1, "65": -1, "bad": -1} {
+		c, err := Load(env(map[string]string{"PALIER_AI_CONCURRENCY": value}))
+		if want < 0 && err == nil || want >= 0 && (err != nil || c.AIConcurrency != want) {
+			t.Errorf("%q: %d %v", value, c.AIConcurrency, err)
+		}
+	}
+}

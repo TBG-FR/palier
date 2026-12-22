@@ -436,6 +436,7 @@ func (a *app) planFor(ctx context.Context, st *inventory.Stack) (*plan.Record, e
 	if stored != nil && stored.InputHash == hash {
 		step, cause, twice := a.rolledBackTwice(ctx, stored)
 		if !twice {
+			slog.Info("plan cache hit", "stack", st.Name, "cache", "plans")
 			stored.Created = time.Now().UTC()
 			_, err = a.db.ExecContext(ctx, `UPDATE plans SET created = ? WHERE stack = ?`, stored.Created.Format(time.RFC3339), st.Name)
 			return stored, err
@@ -445,6 +446,7 @@ func (a *app) planFor(ctx context.Context, st *inventory.Stack) (*plan.Record, e
 	rec := &plan.Record{Stack: st.Name, Source: "versions", Created: time.Now().UTC(), InputHash: hash}
 	var cachedSource, cachedBody, cachedAt string
 	if failed == nil && a.db.QueryRowContext(ctx, `SELECT source, body, created FROM plan_cache WHERE input_hash = ?`, hash).Scan(&cachedSource, &cachedBody, &cachedAt) == nil {
+		slog.Info("plan cache hit", "stack", st.Name, "cache", "plan_cache")
 		rec.Source = cachedSource
 		cachedAt = rec.Created.Format(time.RFC3339)
 		if err := json.Unmarshal([]byte(cachedBody), &rec.Plan); err != nil {
@@ -475,8 +477,10 @@ func (a *app) planFor(ctx context.Context, st *inventory.Stack) (*plan.Record, e
 		slog.Info("computing plan with AI", "stack", st.Name, "provider", a.cfg.AIProvider, "model", a.cfg.AIModel)
 		a.analyzing.Store(st.Name, true)
 		defer a.analyzing.Delete(st.Name)
-		model := ai.Endpoint{Provider: a.cfg.AIProvider, URL: a.cfg.AIURL, Key: a.cfg.AIKey, Model: a.cfg.AIModel, Timeout: a.cfg.AITimeout}
+		model := ai.Endpoint{Stack: st.Name, Provider: a.cfg.AIProvider, URL: a.cfg.AIURL, Key: a.cfg.AIKey, Model: a.cfg.AIModel, Timeout: a.cfg.AITimeout}
+		readStart := time.Now()
 		digests, err := a.digests(ctx, model, st)
+		slog.Info("notes analyzed", "stack", st.Name, "digests", len(digests), "duration", time.Since(readStart).String())
 		propose := func(full []notes.Note, why string) (*plan.Plan, error) {
 			p, err := ai.Propose(ctx, model, st, digests, full, why)
 			if err != nil {
@@ -607,13 +611,11 @@ func (a *app) digests(ctx context.Context, model ai.Endpoint, st *inventory.Stac
 			todo = append(todo, n)
 		}
 	}
-	if len(todo) > 0 {
-		slog.Info("reading release notes", "stack", st.Name, "new", len(todo), "known", len(out))
-	}
+	slog.Info("reading release notes", "stack", st.Name, "new", len(todo), "known", len(out))
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	var failed error
-	slots := make(chan struct{}, 4)
+	slots := make(chan struct{}, max(1, a.cfg.AIConcurrency))
 	for _, n := range todo {
 		wg.Go(func() {
 			slots <- struct{}{}

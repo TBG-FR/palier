@@ -41,23 +41,23 @@ func TestReadStream(t *testing.T) {
 		"data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"{\\\"steps\\\":\"}}\n" +
 		"data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"[]}\"}}\n" +
 		"data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\n"
-	text, stop, err := readStream(strings.NewReader(stream))
+	text, stop, err := readStream(strings.NewReader(stream), &usage{})
 	if err != nil || text != `{"steps":[]}` || stop != "end_turn" {
 		t.Fatalf("%q %q %v", text, stop, err)
 	}
 }
 
 func TestReadChat(t *testing.T) {
-	text, err := readChat([]byte(`{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"{\"steps\":[]}"}}]}`))
+	text, err := readChat([]byte(`{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"{\"steps\":[]}"}}]}`), &usage{})
 	if err != nil || text != `{"steps":[]}` {
 		t.Fatalf("%q %v", text, err)
 	}
-	text, err = readChat([]byte(`{"choices":[{"finish_reason":"stop","message":{"content":[{"type":"thinking","thinking":[{"type":"text","text":"hm"}]},{"type":"text","text":"{\"steps\":[]}"}]}}]}`))
+	text, err = readChat([]byte(`{"choices":[{"finish_reason":"stop","message":{"content":[{"type":"thinking","thinking":[{"type":"text","text":"hm"}]},{"type":"text","text":"{\"steps\":[]}"}]}}]}`), &usage{})
 	if err != nil || text != `{"steps":[]}` {
 		t.Fatalf("chunks: %q %v", text, err)
 	}
 	for _, bad := range []string{`{"choices":[{"finish_reason":"length","message":{"content":"{"}}]}`, `{"choices":[]}`, `{"choices":[{"finish_reason":"stop","message":{"refusal":"no"}}]}`, `<html>`} {
-		if _, err := readChat([]byte(bad)); err == nil {
+		if _, err := readChat([]byte(bad), &usage{}); err == nil {
 			t.Errorf("%s: accepted", bad)
 		}
 	}
@@ -131,5 +131,20 @@ func TestPublishedStops(t *testing.T) {
 	got := strings.Join(publishedStops([]string{"2026.9", "2026.10", "2026.11", "2026.12", "2027.1", "4.3"}, s), ",")
 	if got != "2026.10,2026.11,4.3" {
 		t.Fatalf("stops: %s", got)
+	}
+}
+
+func TestUsage(t *testing.T) {
+	var u usage
+	stream := `data: {"type":"message_start","message":{"usage":{"input_tokens":11,"output_tokens":1,"cache_read_input_tokens":9}}}
+data: {"type":"message_delta","usage":{"output_tokens":42}}
+`
+	if _, _, err := readStream(strings.NewReader(stream), &u); err != nil || *u.Input != 11 || *u.Output != 42 || *u.Cached != 9 {
+		t.Fatalf("stream: %+v %v", u, err)
+	}
+	u = usage{}
+	_, err := readChat([]byte(`{"usage":{"prompt_tokens":7,"completion_tokens":0},"choices":[{"finish_reason":"stop","message":{"content":"ok"}}]}`), &u)
+	if err != nil || *u.Input != 7 || *u.Output != 0 {
+		t.Fatalf("chat: %+v %v", u, err)
 	}
 }
